@@ -41,6 +41,8 @@ label.rng input{grid-column:1/-1;width:100%;accent-color:#A32626;height:28px}
 .note{font-size:13px;color:var(--mut);margin:8px 0 0}
 .hint{position:absolute;left:50%;bottom:18px;transform:translateX(-50%);background:rgba(14,13,13,.75);border:1px solid var(--line);padding:8px 14px;border-radius:20px;font-size:13px;color:var(--mut);white-space:nowrap;pointer-events:none}
 .views{position:absolute;top:16px;right:16px;display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end;z-index:2}
+.warn{position:absolute;left:16px;right:16px;bottom:64px;z-index:3;background:#2a1414;border:1px solid #A32626;color:#E9E4DA;border-radius:10px;padding:10px 14px;font-size:13px;line-height:1.45}
+.warn b{display:block;margin-bottom:2px}
 .msg{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;text-align:center;padding:24px;color:var(--mut);pointer-events:none}
 @media(min-width:701px){.stage{position:sticky;top:0;height:100vh;align-self:flex-start}}
 @media(max-width:700px){.panel{max-width:none;order:2;border-right:0}.stage{order:1;min-height:480px;flex-basis:100%}.hint{white-space:normal;width:86%;text-align:center}}
@@ -108,6 +110,7 @@ label.rng input{grid-column:1/-1;width:100%;accent-color:#A32626;height:28px}
       <button type="button" id="vSide">Lado</button>
       <button type="button" id="vSpin" class="on">Girar</button>
     </div>
+    <div class="warn" id="warn" role="status" hidden><b>O navegador está desenhando o 3D sem a placa de vídeo.</b>Por isso fica lento. No Chrome ou Edge: Configurações › Sistema › ative "Usar aceleração de gráficos quando disponível" e reinicie o navegador.</div>
     <div class="hint" id="hint">Arraste para girar · role ou pince para aproximar</div>
     <div class="msg" id="msg">Carregando a camiseta…</div>
   </main>
@@ -136,7 +139,15 @@ const S = 2048;
 
 /* ===== cena ===== */
 const T = THREE, cv = $('gl');
-const renderer = new T.WebGLRenderer({canvas: cv, antialias: true, alpha: true});
+/* descobre se o navegador está usando a placa de vídeo ou desenhando por software (muito lento) */
+const GPU = (() => {
+  try { const g = document.createElement('canvas').getContext('webgl'); const e = g && g.getExtension('WEBGL_debug_renderer_info');
+    const name = e ? String(g.getParameter(e.UNMASKED_RENDERER_WEBGL)) : ''; g && g.getExtension('WEBGL_lose_context') && g.getExtension('WEBGL_lose_context').loseContext();
+    return {name, soft: /swiftshader|llvmpipe|software|basic render/i.test(name)};
+  } catch (e) { return {name: '', soft: false}; }
+})();
+const renderer = new T.WebGLRenderer({canvas: cv, antialias: !GPU.soft, alpha: true, powerPreference: 'high-performance'});
+if (GPU.soft) $('warn').hidden = false;
 renderer.outputEncoding = T.sRGBEncoding; renderer.toneMapping = T.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.0;
 const scene = new T.Scene();
 scene.environment = new T.PMREMGenerator(renderer).fromScene(new T.RoomEnvironment(), 0.04).texture;
@@ -195,7 +206,7 @@ function stepCloth(dt, w) {
   U.uTwist.value = cloth.th; U.uLift.value = cloth.lift; U.uFlut.value = cloth.flut; U.uTime.value = cloth.t;
   return Math.abs(cloth.th) > 1e-4 || Math.abs(cloth.v) > 1e-3 || Math.abs(cloth.lift) > 1e-4 || cloth.flut > 0.01;
 }
-new T.TextureLoader().load('normal.jpg', n => { n.flipY = false; mat.normalMap = n; mat.normalScale.set(1, 1); mat.needsUpdate = true; dirty = true; });
+if (!GPU.soft) new T.TextureLoader().load('normal.jpg', n => { n.flipY = false; mat.normalMap = n; mat.normalScale.set(1, 1); mat.needsUpdate = true; dirty = true; });
 
 const art = [null, null, null];   // costas, frente, mangas
 let cor = '#151414';
@@ -264,7 +275,7 @@ loadDraco().catch(loadJson).then(g => {
   model.children.forEach(m => { m.geometry.applyMatrix4(fit); m.geometry.computeBoundingSphere(); });
   U.uTop.value = size.y * s / 2 - 0.12; U.uBot.value = -size.y * s / 2; U.uHalf.value = 0.42;
   scene.add(model);
-  dist = 5.2; view(0.5); if (!reduce) ctr.autoRotate = true; dirty = true; msg('');
+  dist = 5.2; view(0.5); if (!reduce && !GPU.soft) ctr.autoRotate = true; else stopSpin(); dirty = true; msg('');
 }).catch(() => msg('Não consegui carregar o modelo da camiseta. Recarregue a página.'));
 
 function view(az) {
@@ -294,12 +305,15 @@ $('vSide').onclick = () => { stopSpin(); goTo(Math.PI / 2); };
 $('vSpin').onclick = () => { ctr.autoRotate = !ctr.autoRotate; $('vSpin').classList.toggle('on', ctr.autoRotate); };
 const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches; if (reduce) stopSpin();
 
-let maxDpr = 1.5, slow = 16, lastT = performance.now(), lastAdj = 0;
+/* qualidade automática: começa nítida e ajusta para manter ~60 quadros por segundo */
+const DPR_CAP = Math.min(1.5, window.devicePixelRatio || 1), DPR_MIN = 0.6;
+let maxDpr = GPU.soft ? DPR_MIN : DPR_CAP, slow = 16, lastT = performance.now(), lastAdj = 0, onScreen = true;
+new IntersectionObserver(es => { onScreen = es[0].isIntersecting; lastT = performance.now(); }).observe(cv);
 document.addEventListener('visibilitychange', () => { lastT = performance.now(); });
 (function loop() {
   loop.t = loop.t || 0;
   requestAnimationFrame(loop);
-  const w = cv.clientWidth, h = cv.clientHeight; if (!w || !h) return;
+  const w = cv.clientWidth, h = cv.clientHeight; if (!w || !h || !onScreen) return;
   const dpr = Math.min(maxDpr, window.devicePixelRatio || 1);
   if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) { dirty = true; renderer.setPixelRatio(dpr); renderer.setSize(w, h, false); cam.aspect = w / h; cam.fov = w / h < 0.8 ? 33 : 28; cam.updateProjectionMatrix(); }
   const now0 = performance.now(), fdt = Math.min(1 / 30, Math.max(1 / 240, (now0 - (loop.t || now0)) / 1000 || 1 / 60)); loop.t = now0;
@@ -310,7 +324,11 @@ document.addEventListener('visibilitychange', () => { lastT = performance.now();
     renderer.render(scene, cam); dirty = false;
     /* resolução adaptável: se o computador não aguenta, baixa um pouco a nitidez */
     const now = performance.now(), dt = now - lastT; lastT = now;
-    if (dt < 200) { slow = slow * 0.9 + dt * 0.1; if (slow > 26 && maxDpr > 0.75 && now - lastAdj > 1500) { maxDpr = Math.max(0.75, Math.min(maxDpr, window.devicePixelRatio || 1) - 0.25); lastAdj = now; slow = 16; } }
+    if (dt < 200) {
+      slow = slow * 0.9 + dt * 0.1;
+      if (slow > 20 && maxDpr > DPR_MIN && now - lastAdj > 800) { maxDpr = Math.max(DPR_MIN, maxDpr - 0.2); lastAdj = now; slow = 16; }
+      else if (slow < 11 && maxDpr < DPR_CAP && now - lastAdj > 4000) { maxDpr = Math.min(DPR_CAP, maxDpr + 0.125); lastAdj = now; }
+    }
   } else lastT = performance.now();
 })();
 
