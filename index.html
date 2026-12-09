@@ -144,33 +144,51 @@ const key = new T.DirectionalLight(0xffffff, 1.5); key.position.set(-2.5, 3, 3);
 const rim = new T.DirectionalLight(0xffffff, 1.1); rim.position.set(2.5, 2, -3); scene.add(rim);
 const cam = new T.PerspectiveCamera(28, 1, 0.01, 100);
 const ctr = new T.OrbitControls(cam, cv);
-ctr.enableDamping = true; ctr.autoRotate = true; ctr.autoRotateSpeed = 2.2; ctr.enablePan = false; ctr.minDistance = 1.2; ctr.maxDistance = 8;
+ctr.enableDamping = true; ctr.dampingFactor = 0.12; ctr.autoRotate = true; ctr.autoRotateSpeed = 2.2; ctr.enablePan = false; ctr.minDistance = 1.2; ctr.maxDistance = 8;
 let dist = 5.2, dirty = true;
 
 /* ===== textura montada no molde ===== */
-const cnv = document.createElement('canvas'); cnv.width = cnv.height = S;
-const cx2 = cnv.getContext('2d');
-const map = new T.CanvasTexture(cnv); map.flipY = false; map.encoding = T.sRGBEncoding; map.anisotropy = renderer.capabilities.getMaxAnisotropy();
-const mat = new T.MeshStandardMaterial({map, roughness: 0.92, metalness: 0, side: T.DoubleSide});
+/* duas camadas: rascunho leve (1024) enquanto arrasta, final (2048) quando solta */
+function layer(size) {
+  const c = document.createElement('canvas'); c.width = c.height = size;
+  const tx = new T.CanvasTexture(c); tx.flipY = false; tx.encoding = T.sRGBEncoding; tx.anisotropy = Math.min(4, renderer.capabilities.getMaxAnisotropy());
+  return {size, c, x: c.getContext('2d'), tx};
+}
+const FULL = layer(S), DRAFT = layer(1024);
+DRAFT.tx.generateMipmaps = false; DRAFT.tx.minFilter = T.LinearFilter; DRAFT.tx.anisotropy = 1;
+const mat = new T.MeshStandardMaterial({map: FULL.tx, roughness: 0.92, metalness: 0, side: T.DoubleSide});
 new T.TextureLoader().load('normal.jpg', n => { n.flipY = false; mat.normalMap = n; mat.normalScale.set(1, 1); mat.needsUpdate = true; dirty = true; });
 
 const art = [null, null, null];   // costas, frente, mangas
 let cor = '#151414';
 const val = id => parseFloat($(id).value);
-function put(img, cx, top, wcm, flip) {
+function put(L, img, cx, top, wcm, flip) {
   if (!img) return;
-  const w = wcm * CM * S, h = w * (img.height / img.width), x = cx * S - w / 2, y = top * S;
-  cx2.save();
-  if (flip) { cx2.translate(x + w, y); cx2.scale(-1, 1); cx2.drawImage(img, 0, 0, w, h); }
-  else cx2.drawImage(img, x, y, w, h);
-  cx2.restore();
+  const S = L.size, g = L.x, w = wcm * CM * S, h = w * (img.height / img.width), x = cx * S - w / 2, y = top * S;
+  g.save();
+  if (flip) { g.translate(x + w, y); g.scale(-1, 1); g.drawImage(img, 0, 0, w, h); }
+  else g.drawImage(img, x, y, w, h);
+  g.restore();
 }
-function paint() {
-  cx2.fillStyle = cor; cx2.fillRect(0, 0, S, S);
-  put(art[0], UVB.cx, UVB.top + val('by') * CM, val('bw'), FLIP.back);
-  put(art[1], UVF.cx + val('fx') * CM, UVF.top + val('fy') * CM, val('fw'), FLIP.front);
-  for (const s of UVS) put(art[2], s.cx, s.top + val('sy') * CM, val('sw'), FLIP.sleeve);
-  map.needsUpdate = true; dirty = true; info();
+function draw(L) {
+  L.x.fillStyle = cor; L.x.fillRect(0, 0, L.size, L.size);
+  put(L, art[0], UVB.cx, UVB.top + val('by') * CM, val('bw'), FLIP.back);
+  put(L, art[1], UVF.cx + val('fx') * CM, UVF.top + val('fy') * CM, val('fw'), FLIP.front);
+  for (const s of UVS) put(L, art[2], s.cx, s.top + val('sy') * CM, val('sw'), FLIP.sleeve);
+  L.tx.needsUpdate = true; if (mat.map !== L.tx) { mat.map = L.tx; } dirty = true;
+}
+let rafPaint = 0, fullTimer = 0;
+function paintNow() { cancelAnimationFrame(rafPaint); rafPaint = 0; clearTimeout(fullTimer); draw(FULL); info(); }
+function paint() {   // rápido: no máximo um rascunho por quadro, versão final 180 ms depois de parar
+  info();
+  if (!rafPaint) rafPaint = requestAnimationFrame(() => { rafPaint = 0; draw(DRAFT); });
+  clearTimeout(fullTimer); fullTimer = setTimeout(paintNow, 180);
+}
+/* reduz artes enormes uma vez, para não redimensionar a cada quadro */
+function shrink(img, max = 1600) {
+  const k = Math.min(1, max / Math.max(img.width, img.height)); if (k === 1) return img;
+  const c = document.createElement('canvas'); c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+  const g = c.getContext('2d'); g.imageSmoothingQuality = 'high'; g.drawImage(img, 0, 0, c.width, c.height); return c;
 }
 
 /* ===== modelo ===== */
@@ -217,12 +235,19 @@ $('vSide').onclick = () => { stopSpin(); view(Math.PI / 2); };
 $('vSpin').onclick = () => { ctr.autoRotate = !ctr.autoRotate; $('vSpin').classList.toggle('on', ctr.autoRotate); };
 const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches; if (reduce) stopSpin();
 
+let maxDpr = 1.5, slow = 16, lastT = performance.now(), lastAdj = 0;
+document.addEventListener('visibilitychange', () => { lastT = performance.now(); });
 (function loop() {
   requestAnimationFrame(loop);
   const w = cv.clientWidth, h = cv.clientHeight; if (!w || !h) return;
-  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  const dpr = Math.min(maxDpr, window.devicePixelRatio || 1);
   if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) { dirty = true; renderer.setPixelRatio(dpr); renderer.setSize(w, h, false); cam.aspect = w / h; cam.fov = w / h < 0.8 ? 33 : 28; cam.updateProjectionMatrix(); }
-  if (ctr.update() || dirty) { renderer.render(scene, cam); dirty = false; }
+  if (ctr.update() || dirty) {
+    renderer.render(scene, cam); dirty = false;
+    /* resolução adaptável: se o computador não aguenta, baixa um pouco a nitidez */
+    const now = performance.now(), dt = now - lastT; lastT = now;
+    if (dt < 200) { slow = slow * 0.9 + dt * 0.1; if (slow > 26 && maxDpr > 0.75 && now - lastAdj > 1500) { maxDpr = Math.max(0.75, Math.min(maxDpr, window.devicePixelRatio || 1) - 0.25); lastAdj = now; slow = 16; } }
+  } else lastT = performance.now();
 })();
 
 /* ===== controles ===== */
@@ -240,7 +265,7 @@ function info() {
   const alt = art[0] ? Math.round(val('bw') * art[0].height / art[0].width * 10) / 10 : 0;
   $('info0').textContent = art[0] ? `Tamanho impresso: ${fmt(val('bw'))} × ${fmt(alt)}` + (alt > 40 ? ' · passa de 40 cm de altura' : '') : 'Sem estampa nas costas.';
 }
-['bw', 'by', 'fw', 'fy', 'fx', 'sw', 'sy'].forEach(id => $(id).addEventListener('input', paint));
+['bw', 'by', 'fw', 'fy', 'fx', 'sw', 'sy'].forEach(id => { $(id).addEventListener('input', paint); $(id).addEventListener('change', paintNow); });
 function preset(w, y, x) { $('fw').value = w; $('fy').value = y; $('fx').value = x; paint(); stopSpin(); view(0); }
 $('pPeito').onclick = () => preset(9, 10, 11);
 $('pCentro').onclick = () => preset(30, 6, 0);
@@ -248,7 +273,7 @@ $('pCentro').onclick = () => preset(30, 6, 0);
   $('f' + i).addEventListener('change', e => {
     const f = e.target.files && e.target.files[0]; if (!f) return;
     const url = URL.createObjectURL(f), im = new Image();
-    im.onload = () => { art[i] = im; isDemo[i] = false; paint(); URL.revokeObjectURL(url); };
+    im.onload = () => { art[i] = shrink(im); isDemo[i] = false; paintNow(); URL.revokeObjectURL(url); };
     im.src = url; e.target.value = '';
   });
   $('x' + i).onclick = () => { art[i] = null; isDemo[i] = false; paint(); };
