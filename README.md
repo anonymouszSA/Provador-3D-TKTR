@@ -15,9 +15,9 @@ e abra http://localhost:8765
 ## Arquivos
 
 - `index.html`: o provador (three.js via jsDelivr)
-- `camiseta.gltf.json`: modelo 3D da camiseta (glTF com a malha embutida)
-- `normal.png`: relevo do tecido
-- `camiseta.glb`: o mesmo modelo em formato binário
+- `camiseta-draco.glb`: modelo 3D da camiseta comprimido (Draco, 237 KB)
+- `camiseta.gltf.json`: o mesmo modelo sem compressão, usado se o Draco falhar
+- `normal.jpg`: relevo do tecido
 
 ## Aviso sobre o modelo
 

@@ -115,6 +115,7 @@ label.rng input{grid-column:1/-1;width:100%;accent-color:#A32626;height:28px}
 
 <script src="https://cdn.jsdelivr.net/npm/three@0.147.0/build/three.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/loaders/GLTFLoader.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/loaders/DRACOLoader.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/controls/OrbitControls.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/environments/RoomEnvironment.js"></script>
 <script>
@@ -144,14 +145,14 @@ const rim = new T.DirectionalLight(0xffffff, 1.1); rim.position.set(2.5, 2, -3);
 const cam = new T.PerspectiveCamera(28, 1, 0.01, 100);
 const ctr = new T.OrbitControls(cam, cv);
 ctr.enableDamping = true; ctr.autoRotate = true; ctr.autoRotateSpeed = 2.2; ctr.enablePan = false; ctr.minDistance = 1.2; ctr.maxDistance = 8;
-let dist = 5.2;
+let dist = 5.2, dirty = true;
 
 /* ===== textura montada no molde ===== */
 const cnv = document.createElement('canvas'); cnv.width = cnv.height = S;
 const cx2 = cnv.getContext('2d');
 const map = new T.CanvasTexture(cnv); map.flipY = false; map.encoding = T.sRGBEncoding; map.anisotropy = renderer.capabilities.getMaxAnisotropy();
 const mat = new T.MeshStandardMaterial({map, roughness: 0.92, metalness: 0, side: T.DoubleSide});
-new T.TextureLoader().load('normal.png', n => { n.flipY = false; mat.normalMap = n; mat.normalScale.set(1, 1); mat.needsUpdate = true; });
+new T.TextureLoader().load('normal.jpg', n => { n.flipY = false; mat.normalMap = n; mat.normalScale.set(1, 1); mat.needsUpdate = true; dirty = true; });
 
 const art = [null, null, null];   // costas, frente, mangas
 let cor = '#151414';
@@ -169,7 +170,7 @@ function paint() {
   put(art[0], UVB.cx, UVB.top + val('by') * CM, val('bw'), FLIP.back);
   put(art[1], UVF.cx + val('fx') * CM, UVF.top + val('fy') * CM, val('fw'), FLIP.front);
   for (const s of UVS) put(art[2], s.cx, s.top + val('sy') * CM, val('sw'), FLIP.sleeve);
-  map.needsUpdate = true; info();
+  map.needsUpdate = true; dirty = true; info();
 }
 
 /* ===== modelo ===== */
@@ -185,18 +186,28 @@ function toGlb(txt) {
   const o = 20 + js.length + jp; dv.setUint32(o, bin.length + bp, true); dv.setUint32(o + 4, 0x004E4942, true); u8.set(bin, o + 8);
   return out;
 }
-fetch('camiseta.gltf.json').then(r => { if (!r.ok) throw new Error(r.status); return r.text(); }).then(txt => new Promise((ok, no) => new T.GLTFLoader().parse(toGlb(txt), '', ok, no))).then(g => {
+function loadDraco() {
+  if (!T.DRACOLoader) return Promise.reject(new Error('sem draco'));
+  const gl = new T.GLTFLoader(), dr = new T.DRACOLoader();
+  dr.setDecoderPath('https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/libs/draco/gltf/');
+  gl.setDRACOLoader(dr);
+  return new Promise((ok, no) => gl.load('camiseta-draco.glb', g => { dr.dispose(); ok(g); }, e => { if (e.total) msg('Carregando a camiseta… ' + Math.round(e.loaded / e.total * 100) + '%'); }, no));
+}
+function loadJson() {
+  return fetch('camiseta.gltf.json').then(r => { if (!r.ok) throw new Error(r.status); return r.text(); }).then(txt => new Promise((ok, no) => new T.GLTFLoader().parse(toGlb(txt), '', ok, no)));
+}
+loadDraco().catch(loadJson).then(g => {
   model = g.scene;
   model.traverse(o => { if (o.isMesh) { o.material = mat; o.geometry.computeVertexNormals && !o.geometry.attributes.normal && o.geometry.computeVertexNormals(); } });
   const box = new T.Box3().setFromObject(model), size = box.getSize(new T.Vector3()), c = box.getCenter(new T.Vector3());
   const s = 2 / Math.max(size.x, size.y, size.z); model.scale.setScalar(s); model.position.copy(c.multiplyScalar(-s));
   scene.add(model);
-  dist = 5.2; view(0.5); ctr.autoRotate = true; msg('');
+  dist = 5.2; view(0.5); if (!reduce) ctr.autoRotate = true; dirty = true; msg('');
 }).catch(() => msg('Não consegui carregar o modelo da camiseta. Recarregue a página.'));
 
 function view(az) {
   cam.position.set(dist * Math.sin(az), dist * 0.1, dist * Math.cos(az));
-  ctr.target.set(0, 0, 0); ctr.update();
+  ctr.target.set(0, 0, 0); ctr.update(); dirty = true;
 }
 function stopSpin() { ctr.autoRotate = false; $('vSpin').classList.remove('on'); }
 ctr.addEventListener('start', () => { stopSpin(); $('hint').hidden = true; });
@@ -204,14 +215,14 @@ $('vFront').onclick = () => { stopSpin(); view(0); };
 $('vBack').onclick = () => { stopSpin(); view(Math.PI); };
 $('vSide').onclick = () => { stopSpin(); view(Math.PI / 2); };
 $('vSpin').onclick = () => { ctr.autoRotate = !ctr.autoRotate; $('vSpin').classList.toggle('on', ctr.autoRotate); };
-if (matchMedia('(prefers-reduced-motion: reduce)').matches) stopSpin();
+const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches; if (reduce) stopSpin();
 
 (function loop() {
   requestAnimationFrame(loop);
   const w = cv.clientWidth, h = cv.clientHeight; if (!w || !h) return;
   const dpr = Math.min(2, window.devicePixelRatio || 1);
-  if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) { renderer.setPixelRatio(dpr); renderer.setSize(w, h, false); cam.aspect = w / h; cam.fov = w / h < 0.8 ? 40 : 28; cam.updateProjectionMatrix(); }
-  ctr.update(); renderer.render(scene, cam);
+  if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) { dirty = true; renderer.setPixelRatio(dpr); renderer.setSize(w, h, false); cam.aspect = w / h; cam.fov = w / h < 0.8 ? 33 : 28; cam.updateProjectionMatrix(); }
+  if (ctr.update() || dirty) { renderer.render(scene, cam); dirty = false; }
 })();
 
 /* ===== controles ===== */
