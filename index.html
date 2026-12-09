@@ -157,6 +157,42 @@ function layer(size) {
 const FULL = layer(S), DRAFT = layer(1024);
 DRAFT.tx.generateMipmaps = false; DRAFT.tx.minFilter = T.LinearFilter; DRAFT.tx.anisotropy = 1;
 const mat = new T.MeshStandardMaterial({map: FULL.tx, roughness: 0.92, metalness: 0, side: T.DoubleSide});
+/* ===== tecido com peso: balanço e acomodação feitos na placa de vídeo =====
+   ombros e gola ficam presos; quanto mais perto da barra e da ponta da manga, mais o tecido atrasa,
+   balança e assenta, como uma camiseta pendurada que gira */
+const U = {uTwist: {value: 0}, uLift: {value: 0}, uFlut: {value: 0}, uTime: {value: 0}, uTop: {value: 1}, uBot: {value: -1}, uHalf: {value: 0.4}};
+mat.onBeforeCompile = sh => {
+  Object.assign(sh.uniforms, U);
+  sh.vertexShader = sh.vertexShader
+    .replace('#include <common>', '#include <common>\nuniform float uTwist, uLift, uFlut, uTime, uTop, uBot, uHalf;\nvec3 rotY(vec3 p, float a){ float c = cos(a), s = sin(a); return vec3(c*p.x + s*p.z, p.y, -s*p.x + c*p.z); }')
+    .replace('#include <beginnormal_vertex>', `#include <beginnormal_vertex>
+      float hy = clamp((uTop - position.y) / (uTop - uBot), 0.0, 1.0);
+      float sl = smoothstep(uHalf, uHalf + 0.35, abs(position.x));
+      float wgt = hy * hy * (1.0 - 0.5 * sl) + sl * 0.55 * smoothstep(0.08, 0.35, hy);
+      objectNormal = rotY(objectNormal, uTwist * wgt);`)
+    .replace('#include <begin_vertex>', `#include <begin_vertex>
+      float ang = atan(position.x, position.z);
+      float wave = sin(position.y * 15.0 + ang * 5.0 - uTime * 6.5) + 0.5 * sin(position.y * 29.0 - ang * 9.0 - uTime * 9.0);
+      transformed += normal * wave * uFlut * wgt * 0.006;
+      transformed.y += uLift * wgt;
+      transformed = rotY(transformed, uTwist * wgt);`);
+};
+const cloth = {th: 0, v: 0, lift: 0.07, lv: 0, flut: 0, lastAz: null, t: 0};
+function spinRate(dt) {                                         // velocidade do giro (rad/s)
+  const az = ctr.getAzimuthalAngle();
+  let dAz = cloth.lastAz === null ? 0 : az - cloth.lastAz; cloth.lastAz = az;
+  if (dAz > Math.PI) dAz -= 2 * Math.PI; if (dAz < -Math.PI) dAz += 2 * Math.PI;
+  return Math.max(-8, Math.min(8, dAz / dt));
+}
+function stepCloth(dt, w) {
+  const target = Math.max(-0.22, Math.min(0.22, w * 0.055));          // o tecido atrasa em relação ao giro
+  cloth.v += (60 * (target - cloth.th) - 6.5 * cloth.v) * dt; cloth.th += cloth.v * dt;   // mola com amortecimento: passa um pouco e volta
+  cloth.lv += (-90 * cloth.lift - 7 * cloth.lv) * dt; cloth.lift += cloth.lv * dt;        // gravidade: assenta quando aparece
+  const energy = Math.min(1, Math.abs(cloth.v) * 0.9 + Math.abs(cloth.th) * 3 + Math.abs(cloth.lv) * 2);
+  cloth.flut += (energy - cloth.flut) * Math.min(1, dt * 4); cloth.t += dt;
+  U.uTwist.value = cloth.th; U.uLift.value = cloth.lift; U.uFlut.value = cloth.flut; U.uTime.value = cloth.t;
+  return Math.abs(cloth.th) > 1e-4 || Math.abs(cloth.v) > 1e-3 || Math.abs(cloth.lift) > 1e-4 || cloth.flut > 0.01;
+}
 new T.TextureLoader().load('normal.jpg', n => { n.flipY = false; mat.normalMap = n; mat.normalScale.set(1, 1); mat.needsUpdate = true; dirty = true; });
 
 const art = [null, null, null];   // costas, frente, mangas
@@ -215,34 +251,60 @@ function loadJson() {
   return fetch('camiseta.gltf.json').then(r => { if (!r.ok) throw new Error(r.status); return r.text(); }).then(txt => new Promise((ok, no) => new T.GLTFLoader().parse(toGlb(txt), '', ok, no)));
 }
 loadDraco().catch(loadJson).then(g => {
-  model = g.scene;
-  model.traverse(o => { if (o.isMesh) { o.material = mat; o.geometry.computeVertexNormals && !o.geometry.attributes.normal && o.geometry.computeVertexNormals(); } });
-  const box = new T.Box3().setFromObject(model), size = box.getSize(new T.Vector3()), c = box.getCenter(new T.Vector3());
-  const s = 2 / Math.max(size.x, size.y, size.z); model.scale.setScalar(s); model.position.copy(c.multiplyScalar(-s));
+  /* leva tudo para um só espaço (Y para cima, centrado, 2 unidades) para a física saber onde é ombro e onde é barra */
+  g.scene.updateMatrixWorld(true);
+  const meshes = []; g.scene.traverse(o => { if (o.isMesh) meshes.push(o); });
+  model = new T.Group();
+  const box = new T.Box3();
+  for (const o of meshes) { const geo = o.geometry.clone(); geo.applyMatrix4(o.matrixWorld); if (!geo.attributes.normal) geo.computeVertexNormals(); geo.computeBoundingBox(); box.union(geo.boundingBox); const m = new T.Mesh(geo, mat); model.add(m); }
+  const size = box.getSize(new T.Vector3()), c = box.getCenter(new T.Vector3()), s = 2 / Math.max(size.x, size.y, size.z);
+  const fit = new T.Matrix4().makeScale(s, s, s).multiply(new T.Matrix4().makeTranslation(-c.x, -c.y, -c.z));
+  model.children.forEach(m => { m.geometry.applyMatrix4(fit); m.geometry.computeBoundingSphere(); });
+  U.uTop.value = size.y * s / 2 - 0.12; U.uBot.value = -size.y * s / 2; U.uHalf.value = 0.42;
   scene.add(model);
   dist = 5.2; view(0.5); if (!reduce) ctr.autoRotate = true; dirty = true; msg('');
 }).catch(() => msg('Não consegui carregar o modelo da camiseta. Recarregue a página.'));
 
 function view(az) {
+  tween = null;
   cam.position.set(dist * Math.sin(az), dist * 0.1, dist * Math.cos(az));
-  ctr.target.set(0, 0, 0); ctr.update(); dirty = true;
+  ctr.target.set(0, 0, 0); ctr.update(); cloth.lastAz = ctr.getAzimuthalAngle(); dirty = true;
+}
+/* trocas de vista giram de verdade até a posição, e o tecido acompanha */
+let tween = null;
+function goTo(az) {
+  if (reduce || !model) return view(az);
+  const from = ctr.getAzimuthalAngle(); let d = az - from; d = Math.atan2(Math.sin(d), Math.cos(d));
+  tween = {from, d, r: cam.position.distanceTo(ctr.target), t0: performance.now(), dur: 500 + Math.abs(d) * 250};
+}
+function stepTween(now) {
+  if (!tween) return false;
+  const k = Math.min(1, (now - tween.t0) / tween.dur), e = k < 0.5 ? 4 * k * k * k : 1 - Math.pow(-2 * k + 2, 3) / 2, a = tween.from + tween.d * e;
+  const polar = ctr.getPolarAngle(), r = tween.r;
+  cam.position.set(r * Math.sin(polar) * Math.sin(a), r * Math.cos(polar), r * Math.sin(polar) * Math.cos(a));
+  if (k >= 1) tween = null; return true;
 }
 function stopSpin() { ctr.autoRotate = false; $('vSpin').classList.remove('on'); }
-ctr.addEventListener('start', () => { stopSpin(); $('hint').hidden = true; });
-$('vFront').onclick = () => { stopSpin(); view(0); };
-$('vBack').onclick = () => { stopSpin(); view(Math.PI); };
-$('vSide').onclick = () => { stopSpin(); view(Math.PI / 2); };
+ctr.addEventListener('start', () => { stopSpin(); tween = null; $('hint').hidden = true; });
+$('vFront').onclick = () => { stopSpin(); goTo(0); };
+$('vBack').onclick = () => { stopSpin(); goTo(Math.PI); };
+$('vSide').onclick = () => { stopSpin(); goTo(Math.PI / 2); };
 $('vSpin').onclick = () => { ctr.autoRotate = !ctr.autoRotate; $('vSpin').classList.toggle('on', ctr.autoRotate); };
 const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches; if (reduce) stopSpin();
 
 let maxDpr = 1.5, slow = 16, lastT = performance.now(), lastAdj = 0;
 document.addEventListener('visibilitychange', () => { lastT = performance.now(); });
 (function loop() {
+  loop.t = loop.t || 0;
   requestAnimationFrame(loop);
   const w = cv.clientWidth, h = cv.clientHeight; if (!w || !h) return;
   const dpr = Math.min(maxDpr, window.devicePixelRatio || 1);
   if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) { dirty = true; renderer.setPixelRatio(dpr); renderer.setSize(w, h, false); cam.aspect = w / h; cam.fov = w / h < 0.8 ? 33 : 28; cam.updateProjectionMatrix(); }
-  if (ctr.update() || dirty) {
+  const now0 = performance.now(), fdt = Math.min(1 / 30, Math.max(1 / 240, (now0 - (loop.t || now0)) / 1000 || 1 / 60)); loop.t = now0;
+  const moving = stepTween(now0);
+  let changed = ctr.update() || moving;
+  if (model && !reduce) { const w = spinRate(fdt), h = fdt / 2; changed = stepCloth(h, w) | changed; changed = stepCloth(h, w) | changed; }
+  if (changed || dirty) {
     renderer.render(scene, cam); dirty = false;
     /* resolução adaptável: se o computador não aguenta, baixa um pouco a nitidez */
     const now = performance.now(), dt = now - lastT; lastT = now;
