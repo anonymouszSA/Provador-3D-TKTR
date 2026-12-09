@@ -1,0 +1,277 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Provador 3D TKTR</title>
+<meta name="claude:search" content="Provador 3D de camiseta oversized com modelo 3D realista feito no Blender: a camiseta gira como vitrine e a pessoa envia as estampas da frente, das costas e das mangas, ajustando cor da malha, tamanho e posição em centímetros. Visual escuro de estúdio, como um mockup 3D de estamparia.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cinzel:wght@500;700&family=Inter:wght@400;600&family=UnifrakturMaguntia&display=swap">
+<style>
+/* VOICE: estúdio de estamparia, sóbrio e escuro, a camiseta é a estrela
+   IDEA: mockup 3D de vitrine: a camiseta oversized real, girando sob luz de estúdio
+   PICTURE: o modelo 3D da camiseta ocupando a maior parte da tela
+   COLOUR and TYPE: carvão #0E0D0D, osso #E9E4DA, vinho #A32626; letra gótica no título, Inter nos controles
+   LAYOUT: painel de controles à esquerda, palco 3D à direita; no celular, palco em cima e controles embaixo */
+:root{color-scheme:dark;--bg:#0E0D0D;--panel:#161414;--line:#2E2A2A;--ink:#E9E4DA;--mut:#B3ACA1;--acc:#A32626}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 Inter,system-ui,sans-serif;overflow-x:clip}
+.app{display:flex;flex-wrap:wrap;min-height:100vh}
+.panel{flex:1 1 320px;max-width:380px;background:var(--panel);border-right:1px solid var(--line);padding:24px 22px;display:flex;flex-direction:column;gap:18px}
+.stage{flex:999 1 400px;position:relative;min-height:560px;background:radial-gradient(ellipse at 50% 45%,#55514d 0%,#2e2b2a 48%,#121111 100%)}
+.stage canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:grab;display:block}
+.stage canvas:active{cursor:grabbing}
+h1{margin:0;font:400 40px/1.05 'UnifrakturMaguntia',serif}
+.sub{margin:4px 0 0;color:var(--mut);font-size:14px}
+h2{margin:0 0 10px;font:700 13px/1.3 Cinzel,serif;letter-spacing:.12em}
+.sec{border-top:1px solid var(--line);padding-top:16px}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+button,.file{font:600 14px Inter,sans-serif;color:var(--ink);background:#232020;border:1px solid #3d3737;border-radius:8px;min-height:44px;padding:0 14px;cursor:pointer;display:inline-flex;align-items:center;gap:8px}
+button:hover,.file:hover{background:#2d2929}
+button:focus-visible,.file:focus-within,input:focus-visible{outline:2px solid #E9E4DA;outline-offset:2px}
+button.on{background:var(--acc);border-color:var(--acc)}
+.file{position:relative}
+.file input{position:absolute;width:1px;height:1px;opacity:0}
+.sw{width:44px;height:44px;border-radius:50%;padding:0;border:2px solid #3d3737}
+.sw.on{border-color:#E9E4DA}
+label.rng{display:grid;grid-template-columns:1fr auto;gap:2px 10px;font-size:14px;margin-top:10px}
+label.rng output{font-variant-numeric:tabular-nums;color:var(--mut);white-space:nowrap}
+label.rng input{grid-column:1/-1;width:100%;accent-color:#A32626;height:28px}
+.note{font-size:13px;color:var(--mut);margin:8px 0 0}
+.hint{position:absolute;left:50%;bottom:18px;transform:translateX(-50%);background:rgba(14,13,13,.75);border:1px solid var(--line);padding:8px 14px;border-radius:20px;font-size:13px;color:var(--mut);white-space:nowrap;pointer-events:none}
+.views{position:absolute;top:16px;right:16px;display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end;z-index:2}
+.msg{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;text-align:center;padding:24px;color:var(--mut);pointer-events:none}
+@media(min-width:701px){.stage{position:sticky;top:0;height:100vh;align-self:flex-start}}
+@media(max-width:700px){.panel{max-width:none;order:2;border-right:0}.stage{order:1;min-height:480px;flex-basis:100%}.hint{white-space:normal;width:86%;text-align:center}}
+</style>
+</head>
+<body>
+<div class="app">
+  <aside class="panel">
+    <div>
+      <h1>Provador 3D</h1>
+      <p class="sub">Camiseta oversized TKTR · modelo 3D realista. As medidas em cm são aproximadas.</p>
+    </div>
+
+    <div class="sec">
+      <h2>ESTAMPA DAS COSTAS</h2>
+      <div class="row">
+        <label class="file">Enviar imagem<input type="file" id="f0" accept="image/png,image/jpeg,image/webp"></label>
+        <button id="x0" type="button">Remover</button>
+      </div>
+      <label class="rng">Largura<output id="o_bw"></output><input type="range" id="bw" min="8" max="40" step="0.5" value="30"></label>
+      <label class="rng">Distância da gola<output id="o_by"></output><input type="range" id="by" min="2" max="30" step="0.5" value="7"></label>
+      <p class="note" id="info0"></p>
+    </div>
+
+    <div class="sec">
+      <h2>ESTAMPA DA FRENTE</h2>
+      <div class="row">
+        <label class="file">Enviar imagem<input type="file" id="f1" accept="image/png,image/jpeg,image/webp"></label>
+        <button id="x1" type="button">Remover</button>
+      </div>
+      <label class="rng">Largura<output id="o_fw"></output><input type="range" id="fw" min="5" max="40" step="0.5" value="30"></label>
+      <label class="rng">Distância da gola<output id="o_fy"></output><input type="range" id="fy" min="2" max="35" step="0.5" value="6"></label>
+      <label class="rng">Posição na largura<output id="o_fx"></output><input type="range" id="fx" min="-16" max="16" step="0.5" value="0"></label>
+      <div class="row" style="margin-top:10px">
+        <button type="button" id="pPeito">Logo no peito</button>
+        <button type="button" id="pCentro">Grande no centro</button>
+      </div>
+    </div>
+
+    <div class="sec">
+      <h2>ESTAMPA DAS MANGAS</h2>
+      <div class="row">
+        <label class="file">Enviar imagem<input type="file" id="f2" accept="image/png,image/jpeg,image/webp"></label>
+        <button id="x2" type="button">Remover</button>
+      </div>
+      <label class="rng">Largura<output id="o_sw"></output><input type="range" id="sw" min="3" max="16" step="0.5" value="7"></label>
+      <label class="rng">Distância do ombro<output id="o_sy"></output><input type="range" id="sy" min="1" max="18" step="0.5" value="4"></label>
+      <p class="note">A mesma arte vai nas duas mangas, no lado de fora.</p>
+    </div>
+
+    <div class="sec">
+      <h2>COR DA MALHA</h2>
+      <div class="row" id="swatches"></div>
+      <label class="rng" style="grid-template-columns:1fr auto">Outra cor<input type="color" id="cor" value="#151414" style="grid-column:auto;width:56px;height:36px;padding:0;border:0;background:none"></label>
+    </div>
+
+    <p class="note">Use PNG com fundo transparente. As artes de exemplo somem quando você envia a sua. As imagens ficam só no seu navegador.</p>
+  </aside>
+
+  <main class="stage" id="stage">
+    <canvas id="gl" aria-label="Camiseta oversized em 3D. Arraste para girar, role para aproximar."></canvas>
+    <div class="views">
+      <button type="button" id="vFront">Frente</button>
+      <button type="button" id="vBack">Costas</button>
+      <button type="button" id="vSide">Lado</button>
+      <button type="button" id="vSpin" class="on">Girar</button>
+    </div>
+    <div class="hint" id="hint">Arraste para girar · role ou pince para aproximar</div>
+    <div class="msg" id="msg">Carregando a camiseta…</div>
+  </main>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/three@0.147.0/build/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/loaders/GLTFLoader.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/controls/OrbitControls.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/environments/RoomEnvironment.js"></script>
+<script>
+{
+const $ = id => document.getElementById(id);
+const msg = t => { $('msg').hidden = !t; $('msg').textContent = t || ''; };
+if (!window.THREE || !THREE.GLTFLoader) { msg('Não consegui carregar o motor 3D. Verifique a internet e recarregue a página.'); }
+else {
+
+/* ===== molde de UV do modelo (origem no topo, como a imagem) =====
+   medido no template: frente à esquerda, costas à direita, mangas embaixo */
+const CM = 1 / 160;                // 1 cm em unidades de UV (aprox.)
+const UVF = {cx: 0.2533, top: 0.2467};   // frente: centro e fundo do decote
+const UVB = {cx: 0.7358, top: 0.1933};   // costas: centro e decote
+const UVS = [{cx: 0.2567, top: 0.7383}, {cx: 0.7033, top: 0.7383}]; // mangas
+const FLIP = {front: false, back: false, sleeve: false};
+const S = 2048;
+
+/* ===== cena ===== */
+const T = THREE, cv = $('gl');
+const renderer = new T.WebGLRenderer({canvas: cv, antialias: true, alpha: true});
+renderer.outputEncoding = T.sRGBEncoding; renderer.toneMapping = T.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.0;
+const scene = new T.Scene();
+scene.environment = new T.PMREMGenerator(renderer).fromScene(new T.RoomEnvironment(), 0.04).texture;
+const key = new T.DirectionalLight(0xffffff, 1.5); key.position.set(-2.5, 3, 3); scene.add(key);
+const rim = new T.DirectionalLight(0xffffff, 1.1); rim.position.set(2.5, 2, -3); scene.add(rim);
+const cam = new T.PerspectiveCamera(28, 1, 0.01, 100);
+const ctr = new T.OrbitControls(cam, cv);
+ctr.enableDamping = true; ctr.autoRotate = true; ctr.autoRotateSpeed = 2.2; ctr.enablePan = false; ctr.minDistance = 1.2; ctr.maxDistance = 8;
+let dist = 5.2;
+
+/* ===== textura montada no molde ===== */
+const cnv = document.createElement('canvas'); cnv.width = cnv.height = S;
+const cx2 = cnv.getContext('2d');
+const map = new T.CanvasTexture(cnv); map.flipY = false; map.encoding = T.sRGBEncoding; map.anisotropy = renderer.capabilities.getMaxAnisotropy();
+const mat = new T.MeshStandardMaterial({map, roughness: 0.92, metalness: 0, side: T.DoubleSide});
+new T.TextureLoader().load('normal.png', n => { n.flipY = false; mat.normalMap = n; mat.normalScale.set(1, 1); mat.needsUpdate = true; });
+
+const art = [null, null, null];   // costas, frente, mangas
+let cor = '#151414';
+const val = id => parseFloat($(id).value);
+function put(img, cx, top, wcm, flip) {
+  if (!img) return;
+  const w = wcm * CM * S, h = w * (img.height / img.width), x = cx * S - w / 2, y = top * S;
+  cx2.save();
+  if (flip) { cx2.translate(x + w, y); cx2.scale(-1, 1); cx2.drawImage(img, 0, 0, w, h); }
+  else cx2.drawImage(img, x, y, w, h);
+  cx2.restore();
+}
+function paint() {
+  cx2.fillStyle = cor; cx2.fillRect(0, 0, S, S);
+  put(art[0], UVB.cx, UVB.top + val('by') * CM, val('bw'), FLIP.back);
+  put(art[1], UVF.cx + val('fx') * CM, UVF.top + val('fy') * CM, val('fw'), FLIP.front);
+  for (const s of UVS) put(art[2], s.cx, s.top + val('sy') * CM, val('sw'), FLIP.sleeve);
+  map.needsUpdate = true; info();
+}
+
+/* ===== modelo ===== */
+let model = null;
+function toGlb(txt) {
+  const j = JSON.parse(txt), uri = j.buffers[0].uri, raw = atob(uri.slice(uri.indexOf(',') + 1));
+  delete j.buffers[0].uri;
+  const bin = new Uint8Array(raw.length); for (let i = 0; i < raw.length; i++) bin[i] = raw.charCodeAt(i);
+  let js = new TextEncoder().encode(JSON.stringify(j)); const jp = (4 - js.length % 4) % 4, bp = (4 - bin.length % 4) % 4;
+  const total = 12 + 8 + js.length + jp + 8 + bin.length + bp, out = new ArrayBuffer(total), dv = new DataView(out), u8 = new Uint8Array(out);
+  dv.setUint32(0, 0x46546C67, true); dv.setUint32(4, 2, true); dv.setUint32(8, total, true);
+  dv.setUint32(12, js.length + jp, true); dv.setUint32(16, 0x4E4F534A, true); u8.set(js, 20); u8.fill(0x20, 20 + js.length, 20 + js.length + jp);
+  const o = 20 + js.length + jp; dv.setUint32(o, bin.length + bp, true); dv.setUint32(o + 4, 0x004E4942, true); u8.set(bin, o + 8);
+  return out;
+}
+fetch('camiseta.gltf.json').then(r => { if (!r.ok) throw new Error(r.status); return r.text(); }).then(txt => new Promise((ok, no) => new T.GLTFLoader().parse(toGlb(txt), '', ok, no))).then(g => {
+  model = g.scene;
+  model.traverse(o => { if (o.isMesh) { o.material = mat; o.geometry.computeVertexNormals && !o.geometry.attributes.normal && o.geometry.computeVertexNormals(); } });
+  const box = new T.Box3().setFromObject(model), size = box.getSize(new T.Vector3()), c = box.getCenter(new T.Vector3());
+  const s = 2 / Math.max(size.x, size.y, size.z); model.scale.setScalar(s); model.position.copy(c.multiplyScalar(-s));
+  scene.add(model);
+  dist = 5.2; view(0.5); ctr.autoRotate = true; msg('');
+}).catch(() => msg('Não consegui carregar o modelo da camiseta. Recarregue a página.'));
+
+function view(az) {
+  cam.position.set(dist * Math.sin(az), dist * 0.1, dist * Math.cos(az));
+  ctr.target.set(0, 0, 0); ctr.update();
+}
+function stopSpin() { ctr.autoRotate = false; $('vSpin').classList.remove('on'); }
+ctr.addEventListener('start', () => { stopSpin(); $('hint').hidden = true; });
+$('vFront').onclick = () => { stopSpin(); view(0); };
+$('vBack').onclick = () => { stopSpin(); view(Math.PI); };
+$('vSide').onclick = () => { stopSpin(); view(Math.PI / 2); };
+$('vSpin').onclick = () => { ctr.autoRotate = !ctr.autoRotate; $('vSpin').classList.toggle('on', ctr.autoRotate); };
+if (matchMedia('(prefers-reduced-motion: reduce)').matches) stopSpin();
+
+(function loop() {
+  requestAnimationFrame(loop);
+  const w = cv.clientWidth, h = cv.clientHeight; if (!w || !h) return;
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) { renderer.setPixelRatio(dpr); renderer.setSize(w, h, false); cam.aspect = w / h; cam.fov = w / h < 0.8 ? 40 : 28; cam.updateProjectionMatrix(); }
+  ctr.update(); renderer.render(scene, cam);
+})();
+
+/* ===== controles ===== */
+const cores = [['Preto', '#151414'], ['Off-white', '#E6E1D6'], ['Verde militar', '#4A4E3A'], ['Vinho', '#5A1A1E'], ['Marinho', '#1F2436'], ['Cinza mescla', '#8C8A86']];
+$('swatches').innerHTML = cores.map(([n, c]) => `<button type="button" class="sw" data-c="${c}" style="background:${c}" aria-label="${n}" title="${n}"></button>`).join('');
+const inkFor = c => { const n = parseInt(c.slice(1), 16); return (0.299 * (n >> 16) + 0.587 * (n >> 8 & 255) + 0.114 * (n & 255)) > 150 ? '#1A1818' : '#E9E4DA'; };
+function setCor(c) { cor = c; if (demoInk && inkFor(c) !== demoInk && isDemo.some(Boolean)) demo(inkFor(c)); $('cor').value = c; document.querySelectorAll('.sw').forEach(b => b.classList.toggle('on', b.dataset.c.toLowerCase() === c.toLowerCase())); paint(); }
+$('swatches').addEventListener('click', e => { const b = e.target.closest('.sw'); if (b) setCor(b.dataset.c); });
+$('cor').addEventListener('input', e => setCor(e.target.value));
+const fmt = v => String(v).replace('.', ',') + ' cm';
+function info() {
+  for (const id of ['bw', 'by', 'fw', 'fy', 'sw', 'sy']) $('o_' + id).textContent = fmt(val(id));
+  const fx = val('fx');
+  $('o_fx').textContent = fx === 0 ? 'centro' : fmt(Math.abs(fx)) + (fx > 0 ? ' p/ peito esquerdo' : ' p/ peito direito');
+  const alt = art[0] ? Math.round(val('bw') * art[0].height / art[0].width * 10) / 10 : 0;
+  $('info0').textContent = art[0] ? `Tamanho impresso: ${fmt(val('bw'))} × ${fmt(alt)}` + (alt > 40 ? ' · passa de 40 cm de altura' : '') : 'Sem estampa nas costas.';
+}
+['bw', 'by', 'fw', 'fy', 'fx', 'sw', 'sy'].forEach(id => $(id).addEventListener('input', paint));
+function preset(w, y, x) { $('fw').value = w; $('fy').value = y; $('fx').value = x; paint(); stopSpin(); view(0); }
+$('pPeito').onclick = () => preset(9, 10, 11);
+$('pCentro').onclick = () => preset(30, 6, 0);
+[0, 1, 2].forEach(i => {
+  $('f' + i).addEventListener('change', e => {
+    const f = e.target.files && e.target.files[0]; if (!f) return;
+    const url = URL.createObjectURL(f), im = new Image();
+    im.onload = () => { art[i] = im; isDemo[i] = false; paint(); URL.revokeObjectURL(url); };
+    im.src = url; e.target.value = '';
+  });
+  $('x' + i).onclick = () => { art[i] = null; isDemo[i] = false; paint(); };
+});
+
+/* ===== artes de exemplo ===== */
+let demoInk = null; const isDemo = [true, true, true];
+function demo(ink) {
+  demoInk = ink; const I = ink;
+  const b = document.createElement('canvas'); b.width = 900; b.height = 1200; const x = b.getContext('2d');
+  x.fillStyle = I; x.textAlign = 'center';
+  x.font = '230px UnifrakturMaguntia, serif'; x.fillText('TKTR', 450, 470);
+  x.fillStyle = '#A32626'; x.fillRect(250, 560, 400, 8);
+  x.fillStyle = I; x.font = '700 64px Cinzel, serif'; x.fillText('NOTURNA', 450, 680);
+  x.font = '500 40px Cinzel, serif'; x.fillText('ANO MMXXVI', 450, 760);
+  if (isDemo[0]) { art[0] = b; isDemo[0] = true; }
+  const c = document.createElement('canvas'); c.width = 1200; c.height = 520; const y = c.getContext('2d');
+  y.fillStyle = I; y.textAlign = 'center';
+  y.fillRect(180, 70, 840, 4); y.font = '500 34px Cinzel, serif'; y.fillText('TKTR · LANÇAMENTO 01', 600, 52);
+  y.font = '300px UnifrakturMaguntia, serif'; y.fillText('Noturna', 600, 360);
+  y.fillStyle = '#A32626'; y.fillRect(180, 420, 840, 6);
+  y.fillStyle = I; y.font = '500 34px Cinzel, serif'; y.textAlign = 'left'; y.fillText('MMXXVI', 180, 480); y.textAlign = 'right'; y.fillText('TKTR', 1020, 480);
+  if (isDemo[1]) { art[1] = c; isDemo[1] = true; }
+  const m = document.createElement('canvas'); m.width = 400; m.height = 800; const z = m.getContext('2d');
+  z.fillStyle = I; z.textAlign = 'center'; z.font = '700 92px Cinzel, serif';
+  ['N', 'O', 'T'].forEach((l, i) => z.fillText(l, 200, 160 + i * 150));
+  z.fillStyle = '#A32626'; z.fillRect(150, 560, 100, 10);
+  if (isDemo[2]) { art[2] = m; isDemo[2] = true; }
+  paint();
+}
+setCor('#151414');
+document.fonts.load('230px UnifrakturMaguntia').then(() => document.fonts.load('700 64px Cinzel')).catch(() => {}).finally(() => demo(inkFor(cor)));
+}
+}
+</script>
+</body>
+</html>
