@@ -144,7 +144,7 @@ const key = new T.DirectionalLight(0xffffff, 1.5); key.position.set(-2.5, 3, 3);
 const rim = new T.DirectionalLight(0xffffff, 1.1); rim.position.set(2.5, 2, -3); scene.add(rim);
 const cam = new T.PerspectiveCamera(28, 1, 0.01, 100);
 const ctr = new T.OrbitControls(cam, cv);
-ctr.enableDamping = true; ctr.dampingFactor = 0.12; ctr.autoRotate = true; ctr.autoRotateSpeed = 2.2; ctr.enablePan = false; ctr.minDistance = 1.2; ctr.maxDistance = 8;
+ctr.enableDamping = false; ctr.rotateSpeed = 0.9;   // sem amortecimento: a camiseta segue o mouse 1:1, sem atraso ctr.autoRotate = true; ctr.autoRotateSpeed = 2.2; ctr.enablePan = false; ctr.minDistance = 1.2; ctr.maxDistance = 8;
 let dist = 5.2, dirty = true;
 
 /* ===== textura montada no molde ===== */
@@ -182,11 +182,13 @@ function spinRate(dt) {                                         // velocidade do
   const az = ctr.getAzimuthalAngle();
   let dAz = cloth.lastAz === null ? 0 : az - cloth.lastAz; cloth.lastAz = az;
   if (dAz > Math.PI) dAz -= 2 * Math.PI; if (dAz < -Math.PI) dAz += 2 * Math.PI;
-  return Math.max(-8, Math.min(8, dAz / dt));
+  const raw = Math.max(-10, Math.min(10, dAz / dt));
+  cloth.w = (cloth.w || 0) * 0.35 + raw * 0.65;                   // suaviza só o tremido do mouse, sem atrasar
+  return cloth.w;
 }
 function stepCloth(dt, w) {
-  const target = Math.max(-0.22, Math.min(0.22, w * 0.055));          // o tecido atrasa em relação ao giro
-  cloth.v += (60 * (target - cloth.th) - 6.5 * cloth.v) * dt; cloth.th += cloth.v * dt;   // mola com amortecimento: passa um pouco e volta
+  const target = Math.max(-0.26, Math.min(0.26, w * 0.05));           // balanço proporcional à velocidade do mouse
+  cloth.v += (700 * (target - cloth.th) - 30 * cloth.v) * dt; cloth.th += cloth.v * dt;   // mola firme: acompanha o mouse em ~50 ms, balança um pouco e assenta
   cloth.lv += (-90 * cloth.lift - 7 * cloth.lv) * dt; cloth.lift += cloth.lv * dt;        // gravidade: assenta quando aparece
   const energy = Math.min(1, Math.abs(cloth.v) * 0.9 + Math.abs(cloth.th) * 3 + Math.abs(cloth.lv) * 2);
   cloth.flut += (energy - cloth.flut) * Math.min(1, dt * 4); cloth.t += dt;
@@ -303,7 +305,7 @@ document.addEventListener('visibilitychange', () => { lastT = performance.now();
   const now0 = performance.now(), fdt = Math.min(1 / 30, Math.max(1 / 240, (now0 - (loop.t || now0)) / 1000 || 1 / 60)); loop.t = now0;
   const moving = stepTween(now0);
   let changed = ctr.update() || moving;
-  if (model && !reduce) { const w = spinRate(fdt), h = fdt / 2; changed = stepCloth(h, w) | changed; changed = stepCloth(h, w) | changed; }
+  if (model && !reduce) { const w = spinRate(fdt), h = fdt / 4; for (let i = 0; i < 4; i++) changed = stepCloth(h, w) | changed; }
   if (changed || dirty) {
     renderer.render(scene, cam); dirty = false;
     /* resolução adaptável: se o computador não aguenta, baixa um pouco a nitidez */
